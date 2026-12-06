@@ -52,6 +52,9 @@ end
 
 local function plain(v) return v ~= nil and not issecret(v) end
 
+local function inCombat() return InCombatLockdown() or UnitAffectingCombat("player") end
+ns.inCombat = inCombat
+
 local function sameUnit(a, b)
     local ok, same = pcall(UnitIsUnit, a, b)
     return ok and plain(same) and same
@@ -213,7 +216,7 @@ local function hotInfo(spellID)
     local ticks = math.max(1, math.floor(duration / tick + 0.5))
     local info = {
         name = name, spellID = spellID, desc = desc, amount = amount, duration = duration, direct = direct,
-        party = party or override.party, tick = tick, ticks = ticks, school = override.school,
+        party = party or override.party, tick = tick, ticks = ticks, school = override.school, bloom = override.bloom,
         weights = tickWeights(ticks, override.shape),
     }
     parsed[spellID] = info
@@ -253,11 +256,53 @@ function ns.critChance(info)
     return value and value / 100
 end
 
-function ns.averageTick(info)
-    local tick = info.amount / info.ticks
+-- Crit and the scale setting applied to a heal.
+local function expected(info, heal)
     local crit = ns.db.includeCrits and ns.critChance(info)
-    if crit then tick = tick * (1 + crit * (ns.CRIT_MULTIPLIER - 1)) end
-    return tick * (ns.db.scale / 100)
+    if crit then heal = heal * (1 + crit * (ns.CRIT_MULTIPLIER - 1)) end
+    return heal * (ns.db.scale / 100)
+end
+
+function ns.averageTick(info)
+    return expected(info, info.amount / info.ticks)
+end
+
+---------------------------------------------------------------------------
+-- Bloom
+---------------------------------------------------------------------------
+-- Talent and Spirit are read out of combat, like crit; in combat the last reading is used.
+
+local hasBloom, spirit = false, nil
+
+local function readBloom()
+    if inCombat() then return end
+    local found = false
+    if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
+        for tab = 1, GetNumTalentTabs() do
+            for i = 1, GetNumTalents(tab) do
+                local ok, name, _, _, _, rank = pcall(GetTalentInfo, tab, i)
+                if ok and plain(name) and name == ns.BLOOM_TALENT and plain(rank) then
+                    found = rank > 0
+                end
+            end
+        end
+    end
+    local value
+    if UnitStat then
+        local ok, _, stat = pcall(UnitStat, "player", 5) -- 5: Spirit
+        if ok and plain(stat) and type(stat) == "number" then value = stat end
+    end
+    if found ~= hasBloom or (value and value ~= spirit) then
+        trace(("Bloom %s, spirit %s"):format(found and "talented" or "not talented", tostring(value or spirit)))
+    end
+    hasBloom, spirit = found, value or spirit
+end
+ns.readBloom = readBloom
+
+-- The expected Bloom heal when this HoT expires, 0 when it won't bloom.
+function ns.bloomHeal(info)
+    if not (info.bloom and hasBloom and spirit) then return 0 end
+    return expected(info, spirit * ns.BLOOM_SPIRIT)
 end
 
 ---------------------------------------------------------------------------
@@ -273,6 +318,9 @@ local function apply(unit, info, now)
     local avg = ns.averageTick(info)
     local amounts, serial = {}, 0
     for k = 1, info.ticks do amounts[k] = avg * info.weights[k] end
+    -- Bloom heals as the HoT runs out, alongside its last tick.
+    local bloom = ns.bloomHeal(info)
+    amounts[info.ticks] = amounts[info.ticks] + bloom
     ns.hots[key] = ns.hots[key] or {}
     local old = ns.hots[key][info.name]
     if old then serial = old.serial end
@@ -282,7 +330,8 @@ local function apply(unit, info, now)
         expires = now + info.duration, duration = info.duration, serial = serial,
         nextTick = 1, seen = 0, -- next tick index to expect, ticks seen landing
     }
-    trace(("%s on %s (%s): %.0f per tick"):format(info.name, key, unit, avg))
+    trace(("%s on %s (%s): %.0f per tick%s"):format(info.name, key, unit, avg,
+        bloom > 0 and (", bloom " .. math.floor(bloom + 0.5)) or ""))
     if ns.onApplied then ns.onApplied(key) end
 end
 
@@ -321,8 +370,6 @@ end
 local auraBlocked = false
 function ns.unblockAuras() auraBlocked = false end
 
-local function inCombat() return InCombatLockdown() or UnitAffectingCombat("player") end
-ns.inCombat = inCombat
 
 local auraScannedAt = {} -- [unitKey] = GetTime() of the last read
 
@@ -569,16 +616,19 @@ events:SetScript("OnEvent", function(_, event, ...)
         if ns.registerOptions then ns.registerOptions() end
     elseif event == "PLAYER_LOGIN" then
         readCrit()
+        readBloom()
         rescanNowAndSoon()
     elseif event == "PLAYER_ENTERING_WORLD" or event == "GROUP_ROSTER_UPDATE" then
         rescanNowAndSoon()
     elseif event == "PLAYER_REGEN_ENABLED" then
         ns.unblockAuras()
         readCrit()
-        C_Timer.After(1, readCrit) -- the game may still report combat for a moment
+        readBloom()
+        C_Timer.After(1, function() readCrit() readBloom() end) -- the game may still report combat for a moment
         ns.rescan()
     elseif event == "UNIT_AURA" or isCritEvent[event] then
         readCrit()
+        readBloom()
     elseif event == "UNIT_SPELLCAST_SENT" then
         local _, targetName, castGUID = ...
         if ns.db.enabled then ns.onCastSent(targetName, castGUID) end

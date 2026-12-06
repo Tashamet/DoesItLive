@@ -2,6 +2,12 @@
 
 All notable changes to this addon are documented here, following [Keep a Changelog](https://keepachangelog.com/) conventions.
 
+## [Unreleased]
+
+### Added
+
+- With the Bloom talent, the block on Rejuvenation and Regrowth includes Bloom's heal when they expire, as part of their last tick.
+
 ## [2026-12-02]
 
 ### Added

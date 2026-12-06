@@ -137,6 +137,10 @@ ns.DEFAULT_TICK = 3
 
 ns.CRIT_MULTIPLIER = 1.5
 
+-- Bloom (Restoration talent): its heal on expiry is this share of your Spirit.
+ns.BLOOM_TALENT = "Bloom"
+ns.BLOOM_SPIRIT = 1.0
+
 -- Spell schools, as GetSpellCritChance numbers them.
 ns.SCHOOL_HOLY, ns.SCHOOL_NATURE = 2, 4
 
@@ -146,9 +150,10 @@ ns.SCHOOL_HOLY, ns.SCHOOL_NATURE = 2, 4
 --   shape:  first and last tick relative to the average, for HoTs that front-load (straight line between).
 --   party:  lands on the target's whole party (subgroup in a raid).
 --   school: whose crit chance applies (a spell without one uses the highest of all schools).
+--   bloom:  with the Bloom talent, heals for your Spirit when it expires (counted as part of its last tick).
 ns.SPELLS = {
-    ["Rejuvenation"] = { school = ns.SCHOOL_NATURE, color = { 0.3, 1, 0.4 } },
-    ["Regrowth"]     = { school = ns.SCHOOL_NATURE, color = { 0.2, 0.85, 0.75 } },
+    ["Rejuvenation"] = { school = ns.SCHOOL_NATURE, bloom = true, color = { 0.3, 1, 0.4 } },
+    ["Regrowth"]     = { school = ns.SCHOOL_NATURE, bloom = true, color = { 0.2, 0.85, 0.75 } },
     ["Wild Growth"]  = { school = ns.SCHOOL_NATURE, tick = 1, party = true, shape = { 1.3, 0.7 }, color = { 0.75, 1, 0.3 } },
     ["Renew"]        = { school = ns.SCHOOL_HOLY, color = { 1, 0.95, 0.6 } },
     ["Riptide"]      = { school = ns.SCHOOL_NATURE, color = { 0.3, 0.6, 1 } },
