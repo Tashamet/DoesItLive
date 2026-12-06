@@ -221,8 +221,53 @@ local function scanOUF()
     end
 end
 
+-- AnoUI+ (WoW Forever). Unit frames are named AnoUIUnit_<unit> (Modules/UnitFrames.lua); raid and party buttons
+-- are children of AnoUIRaidFrames (Modules/RaidFrames.lua); group pets are children of AnoUIGroupPetHeader
+-- (Modules/GroupPetFrames.lua). Every button keeps its health StatusBar in .health and its unit in the "unit"
+-- attribute.
+local ANO_UNITS = { "player", "target", "targettarget", "focus", "focustarget", "pet" }
+
+local function anoUnit(button)
+    local unit = button:GetAttribute("unit")
+    if unit == nil then unit = button.unit end
+    return unit
+end
+
+local function anoHealth(button)
+    local bar = button.health
+    if type(bar) == "table" and bar.IsObjectType and bar:IsObjectType("StatusBar") then return bar end
+end
+
+local function scanAnoUI()
+    for _, unit in ipairs(ANO_UNITS) do
+        local frame = _G["AnoUIUnit_" .. unit]
+        local bar = frame and anoHealth(frame)
+        -- The pet frame shows "player" while you're in a vehicle.
+        if bar then
+            track(bar, function() return anoUnit(frame) or unit end, "AnoUI unit frames",
+                unit == "pet" and "onPets" or nil)
+        end
+    end
+    local host = _G.AnoUIRaidFrames
+    if host then
+        for _, button in ipairs({ host:GetChildren() }) do
+            local bar = button.isRaidFrame and not button.preview and anoHealth(button)
+            if bar then track(bar, function() return anoUnit(button) end, "AnoUI raid frames", "group") end
+        end
+    end
+    local pets = _G.AnoUIGroupPetHeader
+    if pets then
+        for i = 1, 40 do
+            local button = pets:GetAttribute("child" .. i)
+            local bar = button and anoHealth(button)
+            if bar then track(bar, function() return anoUnit(button) end, "AnoUI pet frames", "onPets") end
+        end
+    end
+end
+
 function ns.rescan()
     if not ns.db then return end
+    scanAnoUI()
     scanEllesmere()
     scanEllesmereUnitFrames()
     scanBlizzard()

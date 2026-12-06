@@ -16,6 +16,7 @@ Rejuvenation and Regrowth, every rank. Wild Growth, Renew and Riptide.
 - **Blizzard**: raid-style party and raid frames, the classic party frames, player, target and focus frames, and nameplates
 - **BetterBlizzFrames** health bars (untested)
 - **ElvUI** and other oUF-based layouts (untested)
+- **AnoUI+**: player, target, focus, target of target, focus target and pet frames; raid, party and group pet frames
 - **Nameplate addons**: Platynator, Threat Plates, and most others (Plater, KUI, ...) found automatically (untested)
 
 Blocks show on you, your group (untested), your target and focus, and friendly nameplates.
