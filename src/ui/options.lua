@@ -423,6 +423,9 @@ local function buildTabs()
     accuracy:checkbox("includeCrits", "Include average crits", {
         tooltip = "Adds the extra healing your crits bring on average, from your crit chance out of combat "
             .. "(changes during a fight aren't seen). Off: only the healing you're sure of. Applies to new casts." })
+    accuracy:checkbox("includeBloom", "Include Bloom", {
+        tooltip = "With the Bloom talent, adds its heal to Rejuvenation and Regrowth's last tick, from your Spirit out "
+            .. "of combat (changes during a fight aren't seen). Applies to new casts." })
 end
 
 local function buildPreview(pane)

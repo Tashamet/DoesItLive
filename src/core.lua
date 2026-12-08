@@ -274,19 +274,95 @@ end
 
 local hasBloom, spirit = false, nil
 
-local function readBloom()
-    if inCombat() then return end
-    local found = false
-    if GetNumTalentTabs and GetNumTalents and GetTalentInfo then
+local function isBloom(name)
+    return plain(name) and type(name) == "string" and name == ns.BLOOM_TALENT
+end
+
+local function spellName(id)
+    if not plain(id) or type(id) ~= "number" then return nil end
+    local fn = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
+    local ok, name = pcall(fn, id)
+    return ok and plain(name) and name or nil
+end
+
+-- Ways to find the talent, tried in order. Each returns true or false when it could tell, nil when this client
+-- doesn't offer it, and a note for /dil probe.
+local BLOOM_FINDERS = {
+    { "old talent API", function()
+        if not (GetNumTalentTabs and GetNumTalents and GetTalentInfo) then return nil, "missing" end
         for tab = 1, GetNumTalentTabs() do
             for i = 1, GetNumTalents(tab) do
                 local ok, name, _, _, _, rank = pcall(GetTalentInfo, tab, i)
-                if ok and plain(name) and name == ns.BLOOM_TALENT and plain(rank) then
-                    found = rank > 0
+                if ok and isBloom(name) and plain(rank) then return rank > 0, "rank " .. tostring(rank) end
+            end
+        end
+        return false, "no talent named " .. ns.BLOOM_TALENT
+    end },
+    -- Talent trees (C_Traits): walk the active loadout's nodes for a picked entry whose spell is Bloom.
+    { "talent trees", function()
+        local CT, T = C_ClassTalents, C_Traits
+        if not (CT and CT.GetActiveConfigID and T and T.GetConfigInfo and T.GetTreeNodes and T.GetNodeInfo
+            and T.GetEntryInfo and T.GetDefinitionInfo) then return nil, "missing" end
+        local ok, configID = pcall(CT.GetActiveConfigID)
+        if not (ok and plain(configID) and configID) then return nil, "no active loadout" end
+        local okC, config = pcall(T.GetConfigInfo, configID)
+        if not (okC and type(config) == "table" and type(config.treeIDs) == "table") then return nil, "no trees" end
+        local nodesSeen = 0
+        for _, treeID in ipairs(config.treeIDs) do
+            local okN, nodes = pcall(T.GetTreeNodes, treeID)
+            for _, nodeID in ipairs(okN and type(nodes) == "table" and nodes or {}) do
+                nodesSeen = nodesSeen + 1
+                local okI, node = pcall(T.GetNodeInfo, configID, nodeID)
+                for _, entryID in ipairs(okI and type(node) == "table" and type(node.entryIDs) == "table"
+                    and node.entryIDs or {}) do
+                    local okE, entry = pcall(T.GetEntryInfo, configID, entryID)
+                    local okD, def = false, nil
+                    if okE and type(entry) == "table" and entry.definitionID then
+                        okD, def = pcall(T.GetDefinitionInfo, entry.definitionID)
+                    end
+                    local id = okD and type(def) == "table" and def.spellID
+                    if isBloom(spellName(id)) then
+                        local active = node.activeEntry
+                        local rank = plain(node.currentRank) and node.currentRank or node.activeRank
+                        local picked = type(active) == "table" and active.entryID == entryID
+                            and plain(rank) and (rank or 0) > 0
+                        if picked then ns.bloomSpellID = id end
+                        return picked and true or false, ("spell %s, rank %s"):format(tostring(id), tostring(rank))
+                    end
                 end
             end
         end
+        return false, ("no %s among %d nodes"):format(ns.BLOOM_TALENT, nodesSeen)
+    end },
+    -- Once its spell id is known (from the trees, or saved in BLOOM_SPELL_IDS), ask whether the player has it.
+    { "known spell", function()
+        if not IsPlayerSpell then return nil, "missing" end
+        local ids = {}
+        if ns.bloomSpellID then ids[#ids + 1] = ns.bloomSpellID end
+        for _, id in ipairs(ns.BLOOM_SPELL_IDS or {}) do ids[#ids + 1] = id end
+        if #ids == 0 then return nil, "no spell id known" end
+        for _, id in ipairs(ids) do
+            local ok, known = pcall(IsPlayerSpell, id)
+            if ok and plain(known) and known then return true, "spell " .. id end
+        end
+        return false, "spell " .. table.concat(ids, "/") .. " not known"
+    end },
+}
+
+local function findBloom()
+    local notes = {}
+    for _, finder in ipairs(BLOOM_FINDERS) do
+        local ok, found, note = pcall(finder[2])
+        if not ok then found, note = nil, "error " .. tostring(found) end
+        notes[#notes + 1] = finder[1] .. ": " .. tostring(note)
+        if found ~= nil then return found, finder[1], notes end
     end
+    return false, nil, notes
+end
+
+local function readBloom()
+    if inCombat() then return end
+    local found = findBloom()
     local value
     if UnitStat then
         local ok, _, stat = pcall(UnitStat, "player", 5) -- 5: Spirit
@@ -299,9 +375,21 @@ local function readBloom()
 end
 ns.readBloom = readBloom
 
+-- For /dil probe: what the talent and Spirit reads see, line by line.
+function ns.bloomReport()
+    local lines = {}
+    local function add(msg) lines[#lines + 1] = msg end
+    add(("Bloom kept: %s, spirit %s, option %s"):format(hasBloom and "talented" or "not talented",
+        tostring(spirit), ns.db.includeBloom and "on" or "off"))
+    local found, via, notes = findBloom()
+    add(("Bloom read now: %s%s"):format(found and "talented" or "not talented", via and (" via " .. via) or ""))
+    for _, note in ipairs(notes) do add("  " .. note) end
+    return lines
+end
+
 -- The expected Bloom heal when this HoT expires, 0 when it won't bloom.
 function ns.bloomHeal(info)
-    if not (info.bloom and hasBloom and spirit) then return 0 end
+    if not (ns.db.includeBloom and info.bloom and hasBloom and spirit) then return 0 end
     return expected(info, spirit * ns.BLOOM_SPIRIT)
 end
 
@@ -450,25 +538,59 @@ local function healToken(unit)
     return false
 end
 
-function ns.onHeal(unit)
-    if not next(ns.hots) or type(unit) ~= "string" or issecret(unit) then return end
+-- amount: the heal's size when the game gives it readable (out of combat), only for the debug trace.
+-- HoTs drop when they expire, a moment before their last tick lands. With debug on, an expired HoT is kept
+-- here for one tick window so the trace can still show that tick. Only the trace sees them.
+local lingering = {} -- [unitKey] = { [spellName] = hot }
+
+local function retire(key, name, hot, now)
+    if not (ns.db.debug and hot.expires <= now and hot.nextTick <= hot.ticks) then return end
+    lingering[key] = lingering[key] or {}
+    lingering[key][name] = hot
+end
+
+local function dropStale(now)
+    for key, byName in pairs(lingering) do
+        for name, hot in pairs(byName) do
+            if now > hot.expires + ns.TICK_WINDOW then byName[name] = nil end
+        end
+        if not next(byName) then lingering[key] = nil end
+    end
+end
+
+function ns.onHeal(unit, amount)
+    if type(unit) ~= "string" or issecret(unit) then return end
+    local now, window = GetTime(), ns.TICK_WINDOW
+    dropStale(now)
+    if not next(ns.hots) and not next(lingering) then return end
+    local got = ns.db.debug and plain(amount) and type(amount) == "number" and amount or nil
     local accept, group = healToken(unit)
     if not accept then return end
     local key = ns.unitKey(unit)
-    local byName = key and ns.hots[key]
-    if not byName then return end
-    local now, window = GetTime(), ns.TICK_WINDOW
-    local best, bestName, bestK, bestOff
-    for name, hot in pairs(byName) do
-        for k = hot.nextTick, hot.ticks do
-            local off = now - dueAt(hot, k)
-            if off < -window then break end -- later ticks are further off still
-            if off <= window and (not best or math.abs(off) < math.abs(bestOff)) then
-                best, bestName, bestK, bestOff = hot, name, k, off
+    local byName, gone = key and ns.hots[key], key and lingering[key]
+    if not byName and not gone then return end
+    local best, bestName, bestK, bestOff, bestGone
+    for _, set in ipairs({ byName or {}, gone or {} }) do
+        for name, hot in pairs(set) do
+            for k = hot.nextTick, hot.ticks do
+                local off = now - dueAt(hot, k)
+                if off < -window then break end -- later ticks are further off still
+                if off <= window and (not best or math.abs(off) < math.abs(bestOff)) then
+                    best, bestName, bestK, bestOff, bestGone = hot, name, k, off, set == gone
+                end
             end
         end
     end
-    if not best then return end
+    if bestGone then
+        gone[bestName] = nil
+        trace(("TICK %s on %s (%d/%d, %+.2fs, after expiry)%s"):format(bestName, key, bestK, best.ticks, bestOff,
+            got and (", expected %d, healed %d"):format(best.amounts[bestK] + 0.5, got) or ""))
+        return
+    end
+    if not best then
+        if got then trace(("HEAL on %s for %d, matched no tick"):format(key, got)) end
+        return
+    end
     -- A cast's first tick can be off by latency, so it syncs within the full window.
     local syncWindow = best.seen == 0 and window or ns.TICK_SYNC_WINDOW
     local synced = math.abs(bestOff) <= syncWindow and not best.auraSeen
@@ -476,8 +598,9 @@ function ns.onHeal(unit)
     -- Target and focus can change, so only HoTs heard through group tokens are judged for missed ticks.
     best.heardInGroup = group
     if synced then best.expires = best.expires + bestOff end
-    trace(("TICK %s on %s (%d/%d, %+.2fs%s)"):format(bestName, key, bestK, best.ticks, bestOff,
-        synced and ", synced" or ""))
+    trace(("TICK %s on %s (%d/%d, %+.2fs%s)%s"):format(bestName, key, bestK, best.ticks, bestOff,
+        synced and ", synced" or "",
+        got and (", expected %d, healed %d"):format(best.amounts[bestK] + 0.5, got) or ""))
 end
 
 -- True when the HoT's next tick is overdue, meaning it's gone.
@@ -517,6 +640,7 @@ function ns.remainingFor(unit, key)
         local amount = missedTick(hot, unit, name, key, now) and 0 or remainingOf(hot, now, smooth)
         serial = serial + hot.serial
         if amount <= 0 then
+            retire(key, name, hot, now)
             byName[name] = nil
         else
             total = total + amount
@@ -533,7 +657,10 @@ function ns.anyActive()
     local now = GetTime()
     for key, byName in pairs(ns.hots) do
         for name, hot in pairs(byName) do
-            if hot.expires <= now then byName[name] = nil end
+            if hot.expires <= now then
+                retire(key, name, hot, now)
+                byName[name] = nil
+            end
         end
         if not next(byName) then ns.hots[key] = nil end
     end
@@ -636,7 +763,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         local _, castGUID, spellID = ...
         if ns.db.enabled then ns.onCastSucceeded(castGUID, spellID) end
     elseif event == "UNIT_COMBAT" then
-        local unit, action = ...
-        if ns.db and ns.db.enabled and not issecret(action) and action == "HEAL" then ns.onHeal(unit) end
+        local unit, action, _, amount = ...
+        if ns.db and ns.db.enabled and not issecret(action) and action == "HEAL" then ns.onHeal(unit, amount) end
     end
 end)
