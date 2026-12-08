@@ -141,6 +141,8 @@ ns.CRIT_MULTIPLIER = 1.5
 -- Bloom (Restoration talent): its heal on expiry is this share of your Spirit.
 ns.BLOOM_TALENT = "Bloom"
 ns.BLOOM_SPIRIT = 1.0
+-- The talent's spell ids, when known: lets clients without a readable talent tree check it with IsPlayerSpell.
+ns.BLOOM_SPELL_IDS = { 1328621 }
 
 -- Spell schools, as GetSpellCritChance numbers them.
 ns.SCHOOL_HOLY, ns.SCHOOL_NATURE = 2, 4

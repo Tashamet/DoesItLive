@@ -212,6 +212,8 @@ local function probe()
     else
         say("spell crit: GetSpellCritChance missing")
     end
+    if not ns.inCombat() then ns.readBloom() end
+    for _, line in ipairs(ns.bloomReport()) do say(line) end
     local counts = {}
     for _, o in pairs(ns.overlays) do counts[o.source] = (counts[o.source] or 0) + 1 end
     local parts = {}
