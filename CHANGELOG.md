@@ -6,7 +6,7 @@ All notable changes to this addon are documented here, following [Keep a Changel
 
 ### Added
 
-- With the Bloom talent, the block on Rejuvenation and Regrowth includes Bloom's heal when they expire, as part of their last tick.
+- With the Bloom talent, the block on Rejuvenation and Regrowth includes Bloom's heal when they expire, as part of their last tick. "Include Bloom" on the Accuracy tab of the options turns it off.
 
 ## [2026-12-02]
 

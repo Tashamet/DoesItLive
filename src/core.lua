@@ -301,7 +301,7 @@ ns.readBloom = readBloom
 
 -- The expected Bloom heal when this HoT expires, 0 when it won't bloom.
 function ns.bloomHeal(info)
-    if not (info.bloom and hasBloom and spirit) then return 0 end
+    if not (ns.db.includeBloom and info.bloom and hasBloom and spirit) then return 0 end
     return expected(info, spirit * ns.BLOOM_SPIRIT)
 end
 

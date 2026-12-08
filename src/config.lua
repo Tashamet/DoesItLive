@@ -43,6 +43,7 @@ ns.DEFAULTS = {
     afterIncoming = true,      -- start where the game's incoming heals end
     scale = 100,               -- % multiplier on every estimate
     includeCrits = true,
+    includeBloom = true,       -- with the Bloom talent, count its heal on expiry
 
     debug = false,
 }
